@@ -1,0 +1,61 @@
+# Local build workspace, including backups and test runs
+/work/
+/build/
+/dist/
+/.build/
+/DerivedData/
+*.app/
+*.bundle/
+*.dSYM/
+*.xcarchive/
+*.iconset/
+*.icns
+*.o
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+*.dmg
+*.pkg
+*.zip
+*.tar.gz
+
+# Local diagnostics and manual test notes
+*.log
+*.log.*
+Diagnostics.enabled
+Diagnostics.disabled
+IconCheck.enabled
+IconCheck.disabled
+/Live test.txt
+
+# Backups, caches and temporary files
+/backups/
+/backup/
+/tmp/
+/temp/
+.cache/
+*.bak
+*.backup
+*.old
+*.tmp
+*.temp
+*.swp
+*~
+.DS_Store
+._*
+xcuserdata/
+*.xcuserstate
+
+# Local signing material
+*.p12
+*.p8
+*.key
+*.provisionprofile
+.env
+.env.*
+
+# Release checksums and local credentials
+*.dmg.sha256
+*.pem
+*.pfx
+*.mobileprovision

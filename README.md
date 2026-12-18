@@ -1,0 +1,76 @@
+# SkipBar
+
+SkipBar is a small macOS menu bar app that presses **Skip** on YouTube as soon as the button becomes available. Ads without a Skip button play normally.
+
+[**Download SkipBar.dmg**](https://github.com/roykeyframe/SkipBar/releases/latest/download/SkipBar.dmg) · [SHA-256 checksum](https://github.com/roykeyframe/SkipBar/releases/latest/download/SkipBar.dmg.sha256) · [Release notes](https://github.com/roykeyframe/SkipBar/releases/latest)
+
+**macOS 13 or later** · Apple Silicon and Intel · Native Swift · No browser extension or third-party dependencies
+
+## Install
+
+1. Download `SkipBar.dmg` and `SkipBar.dmg.sha256` from the same release. To verify the download, run the following in Terminal.
+
+   ```sh
+   cd ~/Downloads
+   shasum -a 256 -c SkipBar.dmg.sha256
+   ```
+
+   Expect `SkipBar.dmg: OK`. If the check fails, stop and download both files again.
+2. Open the disk image, drag **SkipBar** to **Applications**, then eject the disk image.
+3. Launch **SkipBar** from Applications. Look for the skip icon in the menu bar. There is no Dock icon or main window.
+4. Open **System Settings → Privacy & Security → Accessibility** and allow **SkipBar**. On some macOS versions the panel is called **Device Control and Data Access**. If SkipBar is missing, use **+** to select it in Applications.
+
+### macOS security warnings
+
+SkipBar uses a local ad hoc signature. It has no Apple Developer ID signature or Apple notarization. macOS may warn that it cannot verify the developer or check the app for malicious software. The checksum verifies that your download matches the release file. It does not establish the publisher’s identity.
+
+If you trust the source and macOS blocks the first launch because it cannot verify the developer, try opening the app once, then go to **System Settings → Privacy & Security**. Under **Security**, choose **Open Anyway** for SkipBar and confirm. Leave Gatekeeper enabled. If macOS reports malware or a damaged file, stop. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445).
+
+Accessibility is a broad permission that allows control of other apps. You can revoke it in the same settings panel. After an update, you may need to remove the previous SkipBar entry and add the new copy from Applications.
+
+## Browser compatibility
+
+Manual tests with real skippable ads on desktop YouTube produced these results. Untested modes are experimental.
+
+| Browser | Foreground | Background |
+| --- | --- | --- |
+| Google Chrome | Confirmed | Confirmed |
+| Safari | Confirmed | Confirmed |
+| Brave | Confirmed | Confirmed |
+| Firefox | Confirmed | Untested |
+| Microsoft Edge | Untested | Untested |
+
+## Using SkipBar
+
+Open a YouTube video in your browser and leave that tab selected. Use the menu bar icon to check status, see press and confirmation counts, pause skipping or quit. Launch SkipBar again after restarting your Mac.
+
+For background playback, start the video with the browser in front, then switch to a non-browser app. SkipBar follows the same playing video. It does not search inactive tabs. Hiding the browser, minimizing its window, changing the page or switching browsers can stop tracking. Bring the video back to the front to resume detection.
+
+SkipBar recognizes supported YouTube watch, live and embed URLs. Shorts and YouTube players embedded on third-party sites are outside its scope. Hidden controls, unfamiliar translations and changes to YouTube or browser accessibility data can prevent detection.
+
+## How it works
+
+Every 320 ms, SkipBar checks the selected document through macOS Accessibility. Only one scan runs at a time. It looks for a single enabled Skip button inside the YouTube player, checks for other signs of an ad and rechecks the window, document, player and button before sending `AXPress`. It sends no mouse, keyboard or window activation events.
+
+The menu counts attempts and confirmed skips separately. A confirmation requires the ad and Skip button to disappear and the video timeline to advance within four seconds. If the controls disappear too quickly, a successful press can remain unconfirmed.
+
+## Privacy
+
+SkipBar makes no network requests. Diagnostics are off by default. For local troubleshooting, place an empty `Diagnostics.enabled` file beside the app and remove it when finished. If that folder is writable, `Verification.log` records status changes, timestamps, browser and mode, press results and whether focus or cursor position changed at sample times. It excludes page titles, URLs and pointer coordinates.
+
+## Build from source
+
+Install Apple Command Line Tools, then run the following commands.
+
+```sh
+git clone https://github.com/roykeyframe/SkipBar.git
+cd SkipBar
+zsh tests/run.sh
+zsh build.sh
+```
+
+The build script produces an ad hoc signed universal `SkipBar.app` and checks the deployment target of both architectures. On Apple Silicon with Rosetta, use `ARCH=x86_64 zsh tests/run.sh` to run the detection tests as Intel code. Testing on physical Intel hardware and macOS 13 is still pending.
+
+## License
+
+[MIT](LICENSE)

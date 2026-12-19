@@ -1,5 +1,6 @@
 import Cocoa
 import ApplicationServices
+import ServiceManagement
 
 // Inspect only the selected YouTube document in a recognized browser.
 // No browser extension, network access, screen capture, or synthetic mouse input.
@@ -200,6 +201,20 @@ final class Watcher {
     var previousState = ""
     var lastEvent = "No presses yet"
     var cancellation: () -> Bool = { false }
+    private var wakeAttempts = 0
+    private var nextWakeAttempt = 0.0
+
+    func didWake() {
+        // Keep the verified background identity and press limit, but recheck the tree.
+        lastDiscovery = 0; lastLookup = 0
+        awaiting = false; priorPosition = nil
+        wakeAttempts = 3; nextWakeAttempt = 0
+    }
+    func takeWakeAttempt(at now: Double) -> Bool {
+        guard wakeAttempts > 0, now >= nextWakeAttempt else {return false}
+        wakeAttempts -= 1; nextWakeAttempt = now + 3
+        return true
+    }
     func reset() {
         document = nil; window = nil; player = nil; activeURL = nil
         awaiting = false; priorPosition = nil; attempts = 0; lastDiscovery = 0; lastLookup = 0
@@ -219,11 +234,11 @@ final class Watcher {
         }
         let app = AXUIElementCreateApplication(target)
         AXUIElementSetMessagingTimeout(app,0.35)
-        if pid != target {
-            pid = target; reset()
-            if browser.chromium {
-                AXUIElementSetAttributeValue(app,"AXEnhancedUserInterface" as CFString,kCFBooleanTrue)
-            }
+        let changed = pid != target
+        if changed {pid = target; reset()}
+        let reconnect = takeWakeAttempt(at:now)
+        if browser.chromium && (changed || reconnect) {
+            AXUIElementSetAttributeValue(app,"AXEnhancedUserInterface" as CFString,kCFBooleanTrue)
         }
         func selectedWindow() -> Element? {
             let w = background ? (element(app,"AXMainWindow") ?? element(app,"AXFocusedWindow"))
@@ -248,7 +263,7 @@ final class Watcher {
         if now - lastDiscovery > 2.5 || document == nil || (windowURL != nil && windowURL != activeURL) {
             guard now - lastLookup > 0.65 || lastLookup == 0 else {return previousState}
             lastLookup = now
-            if browser == .firefox && document == nil {
+            if browser == .firefox && (document == nil || reconnect) {
                 // Gecko enables its web accessibility tree on an application role query.
                 _ = attribute(app,"AXRole")
             }
@@ -263,6 +278,7 @@ final class Watcher {
                 player = nil; awaiting = false; priorPosition = nil; attempts = 0
             }
             document = area; activeURL = url; lastDiscovery = now
+            wakeAttempts = 0
         }
         // In the background the document itself must still expose the matching URL.
         guard let area = document, let url = activeURL,
@@ -334,7 +350,7 @@ final class Watcher {
     }
 }
 
-final class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let queue = DispatchQueue(label:"local.skipbar.accessibility",qos:.userInitiated)
     private let watcher = Watcher()
     private let lock = NSLock()
@@ -345,7 +361,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
     private var timer: Timer?
     private var bar: NSStatusItem!
     private var message = NSMenuItem(), count = NSMenuItem(), toggle = NSMenuItem(), settings = NSMenuItem()
-    private var summary = "Starting"
+    private var loginItem = NSMenuItem()
+    private var loginError: String?
+    private let loginService = SMAppService.mainApp
     private var iconPaused: Bool?
     private lazy var runningImage = SkipIcon.menu(paused:false)
     private lazy var pausedImage = SkipIcon.menu(paused:true)
@@ -359,42 +377,99 @@ final class Delegate: NSObject, NSApplicationDelegate {
             let m = NSMenuItem(title:name,action:selector,keyEquivalent:shortcut)
             m.target = self; menu.addItem(m); return m
         }
-        _ = line("SkipBar")
-        message = line("Starting…"); count = line("No presses yet")
+        menu.delegate = self
+        message = line("Accessibility Required")
+        count = line("Ads skipped: 0")
         menu.addItem(.separator())
         toggle = line("Pause automatic skipping",#selector(flip))
         settings = line("Open Accessibility Settings…",#selector(openSettings))
+        loginItem = line("Launch at Login", #selector(toggleLogin))
+        menu.addItem(.separator())
+        _ = line("View on GitHub", #selector(openGitHub))
+        let about = line("About SkipBar")
+        let details = NSMenu(title:"About SkipBar")
+        if let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String {
+            details.addItem(withTitle:"Version \(version)", action:nil, keyEquivalent:"")
+        }
+        about.submenu = details
         menu.addItem(.separator())
         _ = line("Quit SkipBar", #selector(quit), "q")
         bar.menu = menu
         watcher.cancellation = { [weak self] in self?.isPaused ?? true }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(woke(_:)),
+            name:NSWorkspace.didWakeNotification, object:nil)
         Audit.note("SkipBar started")
-        if !AXIsProcessTrusted() {
-            let options = ["AXTrustedCheckOptionPrompt":true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        }
         tick()
         timer = Timer.scheduledTimer(withTimeInterval:0.32,repeats:true) { [weak self] _ in self?.tick() }
         timer?.tolerance = 0.04
     }
-    func update(_ s:String) {
-        if summary == s && bar.button?.image != nil {return}
-        summary = s
+    @objc private func woke(_ notification: Notification) {
+        queue.async { [weak self] in self?.watcher.didWake() }
+    }
+    private func updateMenu() {
         let paused = isPaused
+        let status = !trusted ? "Accessibility Required" : paused ? "Paused" : "Enabled"
+        guard message.title != status || iconPaused != paused else {return}
+        message.title = status
         if iconPaused != paused {
             bar.button?.image = paused ? pausedImage : runningImage
             iconPaused = paused
         }
-        bar.button?.toolTip = trusted ? "SkipBar" : "SkipBar · Accessibility access needed"
-        message.title = s
-        toggle.title = isPaused ? "Resume automatic skipping" : "Pause automatic skipping"
+        bar.button?.toolTip = "SkipBar · \(status)"
+        toggle.title = paused ? "Resume automatic skipping" : "Pause automatic skipping"
         settings.isHidden = trusted
     }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        updateLoginItem()
+    }
+
+    private func updateLoginItem() {
+        let status = loginService.status
+        loginItem.title = "Launch at Login"
+        loginItem.toolTip = nil
+        switch status {
+        case .enabled:
+            loginItem.state = .on
+        case .requiresApproval:
+            loginItem.state = .mixed
+            loginItem.title = "Launch at Login (Approval Required)"
+            loginItem.toolTip = "Allow SkipBar in System Settings under Login Items."
+        default:
+            loginItem.state = .off
+        }
+        if let loginError {
+            loginItem.title = "Launch at Login (Couldn’t Update)"
+            loginItem.toolTip = loginError
+        }
+    }
+
+    @objc private func toggleLogin() {
+        loginError = nil
+        do {
+            switch loginService.status {
+            case .enabled, .requiresApproval:
+                try loginService.unregister()
+            default:
+                try loginService.register()
+            }
+        } catch {
+            loginError = error.localizedDescription
+        }
+        updateLoginItem()
+    }
+
+    @objc private func openGitHub() {
+        if let url = URL(string:"https://github.com/roykeyframe/SkipBar") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func tick() {
         let access = AXIsProcessTrusted()
         if access != trusted { trusted = access; Audit.note("Accessibility granted=\(access)") }
-        guard trusted else {lastBrowser = nil; update("Accessibility access needed"); return}
-        guard !isPaused else {lastBrowser = nil; update("Paused"); return}
+        updateMenu()
+        guard trusted, !isPaused else {lastBrowser = nil; return}
         if busy {return}
         let front = NSWorkspace.shared.frontmostApplication
         if Browser(rawValue:front?.bundleIdentifier ?? "") != nil {lastBrowser = front}
@@ -405,15 +480,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
         busy = true
         queue.async { [weak self] in
             guard let self = self else {return}
-            let state = self.watcher.scan(pid, browser:browser, front:frontPID)
-            let stats = "\(self.watcher.total) presses · \(self.watcher.confirmed) confirmed"
+            _ = self.watcher.scan(pid, browser:browser, front:frontPID)
+            let skipped = "Ads skipped: \(self.watcher.confirmed)"
             DispatchQueue.main.async {
                 self.busy = false
-                if self.trusted && !self.isPaused {self.update(state); self.count.title = stats}
+                if self.count.title != skipped {self.count.title = skipped}
             }
         }
     }
-    @objc func flip() { lock.lock(); disabled.toggle(); lock.unlock(); summary = ""; tick() }
+    @objc func flip() { lock.lock(); disabled.toggle(); lock.unlock(); tick() }
     @objc func openSettings() {
         if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
@@ -421,9 +496,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     @objc func quit() {NSApp.terminate(nil)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
-        if !AXIsProcessTrusted() {openSettings()}
-        else {bar.button?.performClick(nil)}
-        return false
+        // Let the status item open its own menu when clicked.
+        false
     }
 }
 

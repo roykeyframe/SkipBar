@@ -18,7 +18,7 @@ SkipBar is a small macOS menu bar app that presses **Skip** on YouTube as soon a
    Expect `SkipBar.dmg: OK`. If the check fails, stop and download both files again.
 2. Open the disk image, drag **SkipBar** to **Applications**, then eject the disk image.
 3. Launch **SkipBar** from Applications. Look for the skip icon in the menu bar. There is no Dock icon or main window.
-4. Open **System Settings → Privacy & Security → Accessibility** and allow **SkipBar**. On some macOS versions the panel is called **Device Control and Data Access**. If SkipBar is missing, use **+** to select it in Applications.
+4. Open **System Settings → Privacy & Security → Accessibility** and allow **SkipBar**. On some macOS versions the panel is called **Device Control and Data Access**. If SkipBar is missing, use **+** to select it in Applications. The menu bar item stays available while permission is pending and includes an **Open Accessibility Settings…** shortcut.
 
 ### macOS security warnings
 
@@ -26,7 +26,7 @@ SkipBar uses a local ad hoc signature. It has no Apple Developer ID signature or
 
 If you trust the source and macOS blocks the first launch because it cannot verify the developer, try opening the app once, then go to **System Settings → Privacy & Security**. Under **Security**, choose **Open Anyway** for SkipBar and confirm. Leave Gatekeeper enabled. If macOS reports malware or a damaged file, stop. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445).
 
-Accessibility is a broad permission that allows control of other apps. You can revoke it in the same settings panel. After an update, you may need to remove the previous SkipBar entry and add the new copy from Applications.
+Accessibility is a broad permission that allows control of other apps. You can revoke it in the same settings panel. If the menu still shows **Accessibility Required** after an update even though the switch is on, remove the stale SkipBar entry with **−** and add the current copy with **+**.
 
 ## Browser compatibility
 
@@ -42,7 +42,7 @@ Manual tests with real skippable ads on desktop YouTube produced these results. 
 
 ## Using SkipBar
 
-Open a YouTube video in your browser and leave that tab selected. Use the menu bar icon to check status, see press and confirmation counts, pause skipping or quit. Launch SkipBar again after restarting your Mac.
+Open a YouTube video in your browser and leave that tab selected. The menu shows **Enabled**, **Paused** or **Accessibility Required** and counts confirmed skips for the current session. Use the same menu to pause, resume or quit. Turn on **Launch at Login** to start SkipBar automatically when you sign in. If macOS asks for approval, allow SkipBar under **System Settings → General → Login Items**.
 
 For background playback, start the video with the browser in front, then switch to a non-browser app. SkipBar follows the same playing video. It does not search inactive tabs. Hiding the browser, minimizing its window, changing the page or switching browsers can stop tracking. Bring the video back to the front to resume detection.
 
@@ -52,7 +52,7 @@ SkipBar recognizes supported YouTube watch, live and embed URLs. Shorts and YouT
 
 Every 320 ms, SkipBar checks the selected document through macOS Accessibility. Only one scan runs at a time. It looks for a single enabled Skip button inside the YouTube player, checks for other signs of an ad and rechecks the window, document, player and button before sending `AXPress`. It sends no mouse, keyboard or window activation events.
 
-The menu counts attempts and confirmed skips separately. A confirmation requires the ad and Skip button to disappear and the video timeline to advance within four seconds. If the controls disappear too quickly, a successful press can remain unconfirmed.
+The **Ads skipped** count increases once the ad and Skip button disappear and the video timeline advances within four seconds. A press can succeed without being counted if the controls disappear too quickly to verify playback.
 
 ## Privacy
 

@@ -2,6 +2,8 @@
 
 SkipBar is a small macOS menu bar app that presses **Skip** on YouTube as soon as the button becomes available. Ads without a Skip button play normally.
 
+your support helps: https://skipbar.netlify.app/
+
 [**Download SkipBar.dmg**](https://github.com/roykeyframe/SkipBar/releases/latest/download/SkipBar.dmg) · [SHA-256 checksum](https://github.com/roykeyframe/SkipBar/releases/latest/download/SkipBar.dmg.sha256) · [Release notes](https://github.com/roykeyframe/SkipBar/releases/latest)
 
 **macOS 13 or later** · Apple Silicon and Intel · Native Swift · No browser extension or third-party dependencies

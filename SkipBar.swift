@@ -199,6 +199,7 @@ final class Watcher {
     var priorPosition: Double?
     var attempts = 0, confirmed = 0, total = 0
     var previousState = ""
+    private(set) var isWatchingYouTube = false
     var lastEvent = "No presses yet"
     var cancellation: () -> Bool = { false }
     private var wakeAttempts = 0
@@ -216,6 +217,7 @@ final class Watcher {
         return true
     }
     func reset() {
+        isWatchingYouTube = false
         document = nil; window = nil; player = nil; activeURL = nil
         awaiting = false; priorPosition = nil; attempts = 0; lastDiscovery = 0; lastLookup = 0
     }
@@ -224,6 +226,7 @@ final class Watcher {
         return text
     }
     func scan(_ target: pid_t, browser: Browser?, front: pid_t) -> String {
+        isWatchingYouTube = false
         let now = ProcessInfo.processInfo.systemUptime
         guard !cancellation() else {reset(); return status("Paused")}
         guard let browser = browser, target > 0, front > 0 else {reset(); return status("Waiting for a browser")}
@@ -292,6 +295,7 @@ final class Watcher {
         guard let p = player, Node(p).player else {player = nil; return status("Player changed")}
         let state = PlayerState(p)
         guard state.buttons > 0 else {player = nil; return status("Waiting for player controls")}
+        isWatchingYouTube = true
         let mode = "\(browser) \(background ? "background" : "foreground")"
         if awaiting && now - lastPress > 4 {
             awaiting = false; priorPosition = nil; lastEvent = "Press unconfirmed"
@@ -350,7 +354,15 @@ final class Watcher {
     }
 }
 
-final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class SkipBarPopoverController: NSViewController {
+    var closePopover: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        closePopover?()
+    }
+}
+
+final class Delegate: NSObject, NSApplicationDelegate {
     private let queue = DispatchQueue(label:"local.skipbar.accessibility",qos:.userInitiated)
     private let watcher = Watcher()
     private let lock = NSLock()
@@ -358,10 +370,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastBrowser: NSRunningApplication?
     private var busy = false
     private var trusted = false
+    private var isWatchingYouTube = false
+    private var scanRevision = 0
     private var timer: Timer?
     private var bar: NSStatusItem!
-    private var message = NSMenuItem(), count = NSMenuItem(), toggle = NSMenuItem(), settings = NSMenuItem()
-    private var loginItem = NSMenuItem()
+    private let popover = NSPopover()
+    private let content = NSStackView()
+    private let message = NSTextField(labelWithString:"")
+    private let count = NSTextField(labelWithString:"Ads skipped: 0")
+    private let aboutVersion = NSTextField(labelWithString:"")
+    private let toggle = NSButton()
+    private let settings = NSButton()
+    private let reconnectItem = NSButton()
+    private let loginItem = NSButton()
+    private let popoverWidth: CGFloat = 268
     private var loginError: String?
     private let loginService = SMAppService.mainApp
     private var iconPaused: Bool?
@@ -372,32 +394,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         bar = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-        let menu = NSMenu()
-        func line(_ name:String,_ selector:Selector? = nil,_ shortcut:String = "") -> NSMenuItem {
-            let m = NSMenuItem(title:name,action:selector,keyEquivalent:shortcut)
-            m.target = self; menu.addItem(m); return m
-        }
-        menu.delegate = self
-        message = line("Accessibility Required")
-        count = line("Ads skipped: 0")
-        menu.addItem(.separator())
-        toggle = line("Pause automatic skipping",#selector(flip))
-        settings = line("Open Accessibility Settings…",#selector(openSettings))
-        loginItem = line("Launch at Login", #selector(toggleLogin))
-        menu.addItem(.separator())
-        _ = line("View on GitHub", #selector(openGitHub))
-        let about = line("About SkipBar")
-        let details = NSMenu(title:"About SkipBar")
-        if let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String {
-            details.addItem(withTitle:"Version \(version)", action:nil, keyEquivalent:"")
-        }
-        about.submenu = details
-        menu.addItem(.separator())
-        _ = line("Quit SkipBar", #selector(quit), "q")
-        bar.menu = menu
+        configurePopover()
+        bar.button?.target = self
+        bar.button?.action = #selector(togglePopover(_:))
+        bar.button?.setAccessibilityLabel("SkipBar")
         watcher.cancellation = { [weak self] in self?.isPaused ?? true }
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(woke(_:)),
+        let notifications = NSWorkspace.shared.notificationCenter
+        notifications.addObserver(self, selector:#selector(woke(_:)),
             name:NSWorkspace.didWakeNotification, object:nil)
+        notifications.addObserver(self, selector:#selector(frontApplicationChanged(_:)),
+            name:NSWorkspace.didActivateApplicationNotification, object:nil)
         Audit.note("SkipBar started")
         tick()
         timer = Timer.scheduledTimer(withTimeInterval:0.32,repeats:true) { [weak self] _ in self?.tick() }
@@ -406,22 +412,137 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func woke(_ notification: Notification) {
         queue.async { [weak self] in self?.watcher.didWake() }
     }
+    @objc private func frontApplicationChanged(_ notification: Notification) {
+        if !trusted { refreshPermission() }
+    }
+
+    private func refreshPermission() {
+        let access = AXIsProcessTrusted()
+        guard access != trusted else {return}
+        trusted = access
+        invalidateTracking()
+        Audit.note("Accessibility granted=\(access)")
+        updateMenu()
+    }
+
+    private func invalidateTracking() {
+        scanRevision += 1
+        isWatchingYouTube = false
+    }
+
     private func updateMenu() {
         let paused = isPaused
-        let status = !trusted ? "Accessibility Required" : paused ? "Paused" : "Enabled"
-        guard message.title != status || iconPaused != paused else {return}
-        message.title = status
+        let status: String
+        if !trusted {
+            status = "Accessibility Required"
+        } else if paused {
+            status = "Paused"
+        } else {
+            status = isWatchingYouTube ? "Watching YouTube" : "Waiting for a YouTube tab"
+        }
+        if message.stringValue != status {
+            message.stringValue = status
+            bar.button?.toolTip = "SkipBar · \(status)"
+        }
         if iconPaused != paused {
             bar.button?.image = paused ? pausedImage : runningImage
             iconPaused = paused
         }
-        bar.button?.toolTip = "SkipBar · \(status)"
-        toggle.title = paused ? "Resume automatic skipping" : "Pause automatic skipping"
-        settings.isHidden = trusted
+        let action = paused ? "Resume automatic skipping" : "Pause automatic skipping"
+        if toggle.title != action {toggle.title = action}
+        let hideReconnect = !trusted || paused
+        if reconnectItem.isHidden != hideReconnect || settings.isHidden != trusted {
+            reconnectItem.isHidden = hideReconnect
+            settings.isHidden = trusted
+            if popover.isShown {sizePopover()}
+        }
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
+    private func configurePopover() {
+        let controller = SkipBarPopoverController()
+        controller.view = content
+        controller.closePopover = { [weak self] in self?.popover.performClose(nil) }
+        popover.contentViewController = controller
+        popover.behavior = .transient
+
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 6
+        content.edgeInsets = NSEdgeInsets(top:14, left:14, bottom:14, right:14)
+        content.detachesHiddenViews = true
+        content.widthAnchor.constraint(equalToConstant:popoverWidth).isActive = true
+
+        message.font = .systemFont(ofSize:14, weight:.semibold)
+        count.font = .monospacedDigitSystemFont(ofSize:12, weight:.regular)
+        count.textColor = .secondaryLabelColor
+        content.addArrangedSubview(message)
+        content.addArrangedSubview(count)
+        content.setCustomSpacing(12, after:count)
+
+        func addAction(_ button: NSButton, title: String, action: Selector) {
+            button.title = title
+            button.target = self
+            button.action = action
+            button.bezelStyle = .rounded
+            button.alignment = .left
+            button.lineBreakMode = .byTruncatingTail
+            content.addArrangedSubview(button)
+            button.widthAnchor.constraint(equalToConstant:popoverWidth - 28).isActive = true
+        }
+
+        addAction(toggle, title:"Pause automatic skipping", action:#selector(flip))
+        addAction(reconnectItem, title:"Reconnect", action:#selector(reconnect))
+        addAction(settings, title:"Open Accessibility Settings…", action:#selector(openSettings))
+
+        loginItem.setButtonType(.switch)
+        loginItem.allowsMixedState = true
+        loginItem.title = "Launch at Login"
+        loginItem.target = self
+        loginItem.action = #selector(toggleLogin)
+        loginItem.lineBreakMode = .byTruncatingTail
+        content.addArrangedSubview(loginItem)
+        loginItem.widthAnchor.constraint(equalToConstant:popoverWidth - 28).isActive = true
+        content.setCustomSpacing(11, after:loginItem)
+
+        let github = NSButton()
+        addAction(github, title:"View on GitHub", action:#selector(openGitHub))
+        let about = NSButton()
+        addAction(about, title:"About SkipBar", action:#selector(toggleAbout))
+        if let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String {
+            aboutVersion.stringValue = "Version \(version)"
+        }
+        aboutVersion.textColor = .secondaryLabelColor
+        aboutVersion.isHidden = true
+        content.addArrangedSubview(aboutVersion)
+        let quitButton = NSButton()
+        addAction(quitButton, title:"Quit SkipBar", action:#selector(quit))
+        quitButton.keyEquivalent = "q"
+        quitButton.keyEquivalentModifierMask = .command
+    }
+
+    @objc private func togglePopover(_ sender: NSStatusBarButton) {
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+
+        refreshPermission()
+        updateMenu()
         updateLoginItem()
+        aboutVersion.isHidden = true
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        sizePopover()
+        popover.show(relativeTo:sender.bounds, of:sender, preferredEdge:.minY)
+    }
+
+    private func sizePopover() {
+        let height = ceil(content.fittingSize.height)
+        popover.contentSize = NSSize(width:popoverWidth, height:height)
+    }
+
+    @objc private func toggleAbout() {
+        aboutVersion.isHidden.toggle()
+        sizePopover()
     }
 
     private func updateLoginItem() {
@@ -461,13 +582,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openGitHub() {
         if let url = URL(string:"https://github.com/roykeyframe/SkipBar") {
+            popover.performClose(nil)
             NSWorkspace.shared.open(url)
         }
     }
 
     func tick() {
-        let access = AXIsProcessTrusted()
-        if access != trusted { trusted = access; Audit.note("Accessibility granted=\(access)") }
+        refreshPermission()
         updateMenu()
         guard trusted, !isPaused else {lastBrowser = nil; return}
         if busy {return}
@@ -477,26 +598,47 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pid = lastBrowser?.processIdentifier ?? -1
         let browser = Browser(rawValue:lastBrowser?.bundleIdentifier ?? "")
         let frontPID = front?.processIdentifier ?? -1
+        let revision = scanRevision
         busy = true
         queue.async { [weak self] in
             guard let self = self else {return}
             _ = self.watcher.scan(pid, browser:browser, front:frontPID)
             let skipped = "Ads skipped: \(self.watcher.confirmed)"
+            let watching = self.watcher.isWatchingYouTube
             DispatchQueue.main.async {
                 self.busy = false
-                if self.count.title != skipped {self.count.title = skipped}
+                if self.count.stringValue != skipped {self.count.stringValue = skipped}
+                if revision == self.scanRevision {
+                    self.isWatchingYouTube = watching
+                    self.updateMenu()
+                }
             }
         }
     }
-    @objc func flip() { lock.lock(); disabled.toggle(); lock.unlock(); tick() }
+    @objc func flip() {
+        lock.lock()
+        disabled.toggle()
+        lock.unlock()
+        invalidateTracking()
+        tick()
+    }
+
+    @objc private func reconnect() {
+        refreshPermission()
+        guard trusted, !isPaused else {return}
+        invalidateTracking()
+        queue.async { [weak self] in self?.watcher.didWake() }
+        tick()
+    }
     @objc func openSettings() {
         if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            popover.performClose(nil)
             NSWorkspace.shared.open(url)
         }
     }
     @objc func quit() {NSApp.terminate(nil)}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
-        // Let the status item open its own menu when clicked.
+        // Keep the interface anchored to the status item.
         false
     }
 }

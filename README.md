@@ -43,7 +43,7 @@ Manual tests with real skippable ads on desktop YouTube produced these results. 
 
 ## Using SkipBar
 
-Open a YouTube video in your browser and leave that tab selected. The menu shows **Enabled**, **Paused** or **Accessibility Required** and counts confirmed skips for the current session. Use the same menu to pause, resume or quit. Turn on **Launch at Login** to start SkipBar automatically when you sign in. If macOS asks for approval, allow SkipBar under **System Settings → General → Login Items**.
+Open a YouTube video in your browser and leave that tab selected. The menu shows **Watching YouTube**, **Waiting for a YouTube tab**, **Paused** or **Accessibility Required** and counts confirmed skips for the current session. Use **Reconnect** to recheck browser access if tracking stalls. Select the YouTube tab first if SkipBar is waiting for it. The menu also lets you pause, resume or quit. Turn on **Launch at Login** to start SkipBar automatically when you sign in. If macOS asks for approval, allow SkipBar under **System Settings → General → Login Items**.
 
 **Background skipping requires the YouTube tab to stay selected.** Start the video with the browser in front, then switch to another app. If you select a different tab in the same browser window, SkipBar waits until you return to the YouTube tab. To keep watching while working, leave YouTube selected in a separate browser window and switch to another app. Keep the YouTube window visible and unminimized.
 

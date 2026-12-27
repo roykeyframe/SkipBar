@@ -38,7 +38,6 @@ Manual tests with real skippable ads on desktop YouTube produced these results. 
 | --- | --- | --- |
 | Google Chrome | Confirmed | Confirmed |
 | Safari | Confirmed | Confirmed |
-| Brave | Confirmed | Confirmed |
 | Firefox | Confirmed | Untested |
 | Microsoft Edge | Untested | Untested |
 
@@ -46,7 +45,7 @@ Manual tests with real skippable ads on desktop YouTube produced these results. 
 
 Open a YouTube video in your browser and leave that tab selected. The menu shows **Enabled**, **Paused** or **Accessibility Required** and counts confirmed skips for the current session. Use the same menu to pause, resume or quit. Turn on **Launch at Login** to start SkipBar automatically when you sign in. If macOS asks for approval, allow SkipBar under **System Settings → General → Login Items**.
 
-For background playback, start the video with the browser in front, then switch to a non-browser app. SkipBar follows the same playing video. It does not search inactive tabs. Hiding the browser, minimizing its window, changing the page or switching browsers can stop tracking. Bring the video back to the front to resume detection.
+**Background skipping requires the YouTube tab to stay selected.** Start the video with the browser in front, then switch to another app. If you select a different tab in the same browser window, SkipBar waits until you return to the YouTube tab. To keep watching while working, leave YouTube selected in a separate browser window and switch to another app. Keep the YouTube window visible and unminimized.
 
 SkipBar recognizes supported YouTube watch, live and embed URLs. Shorts and YouTube players embedded on third-party sites are outside its scope. Hidden controls, unfamiliar translations and changes to YouTube or browser accessibility data can prevent detection.
 
